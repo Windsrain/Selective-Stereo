@@ -63,6 +63,8 @@ pip install opt_einsum
 
 # Training
 
+For Selective-IGEV on ClearDepth, see the [training and evaluation guide (中文)](Selective-IGEV/ClearDepth.md).
+
 To train on SceneFlow, run
 
 ```

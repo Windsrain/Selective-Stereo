@@ -7,16 +7,12 @@ from core.geometry import Combined_Geo_Encoding_Volume
 from core.submodule import *
 
 
-try:
+if hasattr(torch, 'autocast'):
+    from functools import partial
+    autocast = partial(torch.autocast, device_type='cuda')
+else:
     autocast = torch.cuda.amp.autocast
-except:
-    class autocast:
-        def __init__(self, enabled):
-            pass
-        def __enter__(self):
-            pass
-        def __exit__(self, *args):
-            pass
+
 
 class hourglass(nn.Module):
     def __init__(self, in_channels):
@@ -99,7 +95,8 @@ class IGEVStereo(nn.Module):
         self.sam = SpatialAttentionExtractor()
         self.cam = ChannelAttentionEnhancement(128)
 
-        self.feature = Feature()
+        self.feature = Feature(pretrained=not (getattr(args, 'restore_ckpt', None)
+                                              or getattr(args, 'no_pretrained_backbone', False)))
 
         self.stem_2 = nn.Sequential(
             BasicConv_IN(3, 32, kernel_size=3, stride=2, padding=1),

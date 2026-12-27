@@ -58,10 +58,12 @@ class AdjustGamma(object):
         return f"Adjust Gamma {self.gamma_min}, ({self.gamma_max}) and Gain ({self.gain_min}, {self.gain_max})"
 
 class FlowAugmentor:
-    def __init__(self, crop_size, min_scale=-0.2, max_scale=0.5, do_flip=True, yjitter=False, saturation_range=[0.6,1.4], gamma=[1,1,1,1]):
+    def __init__(self, crop_size, min_scale=-0.2, max_scale=0.5, do_flip=True, yjitter=False, saturation_range=[0.6,1.4], gamma=[1,1,1,1],
+                 flow_interpolation=cv2.INTER_LINEAR):
 
         # spatial augmentation params
         self.crop_size = crop_size
+        self.flow_interpolation = flow_interpolation
         self.min_scale = min_scale
         self.max_scale = max_scale
         self.spatial_aug_prob = 1.0
@@ -131,7 +133,7 @@ class FlowAugmentor:
             # rescale the images
             img1 = cv2.resize(img1, None, fx=scale_x, fy=scale_y, interpolation=cv2.INTER_LINEAR)
             img2 = cv2.resize(img2, None, fx=scale_x, fy=scale_y, interpolation=cv2.INTER_LINEAR)
-            flow = cv2.resize(flow, None, fx=scale_x, fy=scale_y, interpolation=cv2.INTER_LINEAR)
+            flow = cv2.resize(flow, None, fx=scale_x, fy=scale_y, interpolation=self.flow_interpolation)
 
             flow = flow * [scale_x, scale_y]
 

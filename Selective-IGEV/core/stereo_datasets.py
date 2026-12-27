@@ -15,6 +15,7 @@ from glob import glob
 import os.path as osp
 
 from core.utils import frame_utils
+from core.cleardepth import ClearDepth
 from core.utils.augmentor import FlowAugmentor, SparseFlowAugmentor
 
 class StereoDataset(data.Dataset):
@@ -362,7 +363,9 @@ def fetch_dataloader(args):
 
     train_dataset = None
     for dataset_name in args.train_datasets:
-        if dataset_name == 'sceneflow':
+        if dataset_name == 'cleardepth':
+            new_dataset = ClearDepth.from_args(args, 'train', aug_params)
+        elif dataset_name == 'sceneflow':
             new_dataset = SceneFlowDatasets(aug_params, dstype='frames_finalpass')
             logging.info(f"Adding {len(new_dataset)} samples from SceneFlow")
         elif 'kitti' in dataset_name:
@@ -445,10 +448,14 @@ def fetch_dataloader(args):
             new_dataset = crestereo + instereo2k * 50 + carla * 50 + mb2005 * 200 + mb2006 * 200 + mb2014 * 200 + mb2021 * 200 + mbeval3 * 200 + mbeval3_f * 200 + fallingthings * 5
             logging.info(f"Adding {len(new_dataset)} samples from Middlebury Mixture Dataset")
 
+        else:
+            raise ValueError(f'Unknown training dataset: {dataset_name}')
         train_dataset = new_dataset if train_dataset is None else train_dataset + new_dataset
 
     train_loader = data.DataLoader(train_dataset, batch_size=args.batch_size, 
-        pin_memory=True, shuffle=True, num_workers=8, drop_last=True)
+        pin_memory=True, shuffle=True, num_workers=getattr(args, 'num_workers', 8), drop_last=True)
+    if not len(train_loader):
+        raise ValueError('Training split is smaller than batch_size')
 
     logging.info('Training with %d image pairs' % len(train_dataset))
     return train_loader

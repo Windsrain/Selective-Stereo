@@ -10,14 +10,47 @@ import torch
 from tqdm import tqdm
 from core.igev_stereo import IGEVStereo, autocast
 import core.stereo_datasets as datasets
+from core.cleardepth import add_cleardepth_args
 from core.utils.utils import InputPadder
 from PIL import Image
 
-import os
-os.environ['CUDA_VISIBLE_DEVICES'] = '0'
-
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+@torch.no_grad()
+def validate_cleardepth(model, args):
+    """Pixel-weighted metrics on whole frames and on labeled object pixels."""
+    model.eval()
+    dataset = datasets.ClearDepth.from_args(args, 'val')
+    limit = args.cleardepth_val_samples
+    indices = range(len(dataset))
+    if 0 < limit < len(dataset):
+        indices = np.linspace(0, len(dataset) - 1, limit, dtype=int)
+
+    device = next(model.parameters()).device
+    totals = {key: np.zeros(3, dtype=np.float64) for key in ('all', 'object')}
+    for i in tqdm(indices, desc='ClearDepth validation'):
+        _, left, right, target, valid, objects = dataset[i]
+        padder = InputPadder(left[None].shape, divis_by=32)
+        images = padder.pad(left[None].to(device), right[None].to(device))
+        pred = model(*images, iters=args.valid_iters, test_mode=True)
+        error = (padder.unpad(pred.float())[0, 0].cpu() - target[0]).abs()
+        for key, mask in [('all', valid.bool()), ('object', valid.bool() & objects)]:
+            values = error[mask]
+            totals[key] += [values.numel(), values.sum().item(), (values > 3).sum().item()]
+
+    results = {}
+    for key, (count, total_error, bad3) in totals.items():
+        if count:
+            results[f'cleardepth/{key}_epe'] = total_error / count
+            results[f'cleardepth/{key}_bad3_pct'] = 100 * bad3 / count
+    if not results:
+        raise ValueError('ClearDepth validation has no valid disparity within --max_disp')
+    logging.info('ClearDepth validation (%d frames, scale %g): %s',
+                 len(indices), args.cleardepth_scale, results)
+    return results
+
 
 @torch.no_grad()
 def validate_eth3d(model, iters=32, mixed_prec=False):
@@ -203,7 +236,8 @@ def validate_middlebury(model, iters=32, split='MiddEval3', mixed_prec=False, re
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--restore_ckpt', help="restore checkpoint", default=None)
-    parser.add_argument('--dataset', help="dataset for evaluation", default='sceneflow', choices=["eth3d", "kitti", "sceneflow", "middlebury"])
+    parser.add_argument('--dataset', help="dataset for evaluation", default='sceneflow', choices=["eth3d", "kitti", "sceneflow", "middlebury", "cleardepth"])
+    add_cleardepth_args(parser)
     parser.add_argument('--mixed_precision', action='store_true', help='use mixed precision')
     parser.add_argument("--precision_dtype",default="float16",choices=["float16", "bfloat16", "float32"],help="Choose precision type: float16 or bfloat16 or float32")
     parser.add_argument('--valid_iters', type=int, default=32, help='number of flow-field updates during forward pass')
@@ -219,6 +253,8 @@ if __name__ == '__main__':
     parser.add_argument('--n_gru_layers', type=int, default=3, help="number of hidden GRU levels")
     parser.add_argument('--max_disp', type=int, default=192, help="max disp of geometry encoding volume")
     args = parser.parse_args()
+    if args.dataset == 'cleardepth' and not args.restore_ckpt:
+        parser.error('ClearDepth evaluation requires --restore_ckpt')
 
     model = torch.nn.DataParallel(IGEVStereo(args), device_ids=[0])
 
@@ -228,7 +264,7 @@ if __name__ == '__main__':
     if args.restore_ckpt is not None:
         assert args.restore_ckpt.endswith(".pth")
         logging.info("Loading checkpoint...")
-        checkpoint = torch.load(args.restore_ckpt)
+        checkpoint = torch.load(args.restore_ckpt, map_location='cpu', weights_only=True)
         model.load_state_dict(checkpoint, strict=True)
         logging.info(f"Done loading checkpoint")
 
@@ -237,6 +273,9 @@ if __name__ == '__main__':
 
     print(f"The model has {format(count_parameters(model)/1e6, '.2f')}M learnable parameters.")
     use_mixed_precision = args.corr_implementation.endswith("_cuda")
+
+    if args.dataset == 'cleardepth':
+        validate_cleardepth(model.module, args)
 
     if args.dataset == 'eth3d':
         validate_eth3d(model, iters=args.valid_iters, mixed_prec=use_mixed_precision)

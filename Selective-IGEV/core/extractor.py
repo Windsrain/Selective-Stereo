@@ -325,15 +325,15 @@ class SubModule(nn.Module):
 
 
 class Feature(SubModule):
-    def __init__(self):
+    def __init__(self, pretrained=True):
         super(Feature, self).__init__()
-        pretrained =  True
         model = timm.create_model('mobilenetv2_100', pretrained=pretrained, features_only=True)
         layers = [1,2,3,5,6]
         chans = [16, 24, 32, 96, 160]
         self.conv_stem = model.conv_stem
         self.bn1 = model.bn1
-        self.act1 = model.act1
+        # Recent timm versions include the activation inside bn1.
+        self.act1 = getattr(model, 'act1', nn.Identity())
 
         self.block0 = torch.nn.Sequential(*model.blocks[0:layers[0]])
         self.block1 = torch.nn.Sequential(*model.blocks[layers[0]:layers[1]])
